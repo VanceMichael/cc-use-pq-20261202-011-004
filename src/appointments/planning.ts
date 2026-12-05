@@ -22,9 +22,10 @@ type Bottleneck = 'no_accreditation' | 'no_open_hours' | 'no_capacity' | 'no_act
 
 function barriers(state: State, record: Case, now: Instant) {
     const eligibility = Object.values(state.providers)
-        .filter(provider => provider.status === 'active' && provider.accreditations.some(item =>
-            item.capability === record.capability && item.districts.includes(record.district)
-            && item.endsAt > now && overlaps(item.startsAt, item.endsAt, record.openFrom, record.openUntil)));
+        .filter(provider => provider.status === 'active' && provider.versions.some(version => !version.withdrawnAt
+            && version.accreditations.some(item =>
+                item.capability === record.capability && item.districts.includes(record.district)
+                && item.endsAt > now && overlaps(item.startsAt, item.endsAt, record.openFrom, record.openUntil))));
     if (!eligibility.length) {
         return ['no_accreditation'] as Bottleneck[];
     }

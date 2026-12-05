@@ -52,11 +52,11 @@ export const queries: QueryRoute[] = [
     },
     {
         pattern: /^\/providers\/([^/]+)$/,
-        run: ({ state, actor, ids }) => {
+        run: ({ state, actor, ids, now }) => {
             if (actor.role !== 'desk' && (actor.role !== 'provider' || actor.id !== ids[0])) {
                 forbidden();
             }
-            return catalog.byProvider(state.providers, ids[0]);
+            return catalog.providerView(catalog.byProvider(state.providers, ids[0]), now);
         },
     },
     {
@@ -154,6 +154,13 @@ export const queries: QueryRoute[] = [
     {
         pattern: /^\/operations\/pending$/,
         run: ({ state, actor, params, now }) => views.pendingWork(state, actor, now, districtFilter(params)),
+    },
+    {
+        pattern: /^\/operations\/reconfirmations$/,
+        run: ({ state, actor, params, now }) => {
+            allow(actor, 'desk');
+            return views.reconfirmations(state, now, districtFilter(params));
+        },
     },
     {
         pattern: /^\/operations\/audit$/,

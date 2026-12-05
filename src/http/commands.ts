@@ -1,4 +1,4 @@
-import { allow, conflict, owner, type Actor, type Instant } from '../rules.js';
+import { allow, cap, conflict, instant, owner, type Actor, type Instant } from '../rules.js';
 import * as catalog from '../providers/catalog.js';
 import * as calendar from '../appointments/calendar.js';
 import { resize } from '../appointments/planning.js';
@@ -26,6 +26,14 @@ export interface MutationRoute {
 
 function provider({ state, ids }: Context) {
     return catalog.byProvider(state.providers, ids[0]);
+}
+
+function versionRevision({ ids }: Context) {
+    return input.int(Number(ids[1]), '资质版本', 1, Number.MAX_SAFE_INTEGER);
+}
+
+function effectiveAtInput(body: Body) {
+    return input.optional(body.effectiveAt, value => instant(value, '生效时间'));
 }
 
 function referral({ state, ids }: Context) {
@@ -57,7 +65,7 @@ export const mutations: MutationRoute[] = [
         operation: 'register_provider',
         run: ({ state, actor, body, now }) => {
             allow(actor, 'desk');
-            return catalog.register(state.providers, input.providerInput(body), now);
+            return catalog.providerView(catalog.register(state.providers, input.providerInput(body), now), now);
         },
     },
     {
@@ -67,8 +75,38 @@ export const mutations: MutationRoute[] = [
             const { state, actor, body, now } = context;
             allow(actor, 'desk');
             const record = catalog.reseal(provider(context), input.certificateList(body.accreditations),
-                input.int(body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER), now);
-            return { provider: record, revoked: transfers.updateProviderOffers(state, record, now) };
+                input.int(body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER), now, effectiveAtInput(body));
+            return { provider: catalog.providerView(record, now), ...transfers.updateProviderOffers(state, record, now) };
+        },
+    },
+    {
+        pattern: /^\/providers\/([^/]+)\/accreditation\/([^/]+)\/correct$/,
+        operation: 'correct_accreditation',
+        run: context => {
+            const { state, actor, body, now } = context;
+            allow(actor, 'desk');
+            const patch = {
+                accreditations: input.optional(body.accreditations, value => input.certificateList(value)),
+                effectiveAt: effectiveAtInput(body),
+            };
+            if (!patch.accreditations && !patch.effectiveAt) {
+                cap('version_patch_empty', '修正资质版本需要提供新的资质或生效时间');
+            }
+            const record = catalog.correctVersion(provider(context), versionRevision(context),
+                input.int(body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER), patch, now);
+            return { provider: catalog.providerView(record, now), ...transfers.updateProviderOffers(state, record, now) };
+        },
+    },
+    {
+        pattern: /^\/providers\/([^/]+)\/accreditation\/([^/]+)\/withdraw$/,
+        operation: 'withdraw_accreditation',
+        run: context => {
+            const { state, actor, body, now } = context;
+            allow(actor, 'desk');
+            const record = catalog.withdrawVersion(provider(context), versionRevision(context),
+                input.int(body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER),
+                input.text(body.reason, '撤回理由', 500), now);
+            return { provider: catalog.providerView(record, now), ...transfers.updateProviderOffers(state, record, now) };
         },
     },
     {
@@ -79,7 +117,7 @@ export const mutations: MutationRoute[] = [
             allow(actor, 'desk');
             const record = catalog.suspend(provider(context), input.int(body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER),
                 input.text(body.reason, '暂停理由', 500), now);
-            return { provider: record, revoked: transfers.updateProviderOffers(state, record, now) };
+            return { provider: catalog.providerView(record, now), ...transfers.updateProviderOffers(state, record, now) };
         },
     },
     {
@@ -88,7 +126,7 @@ export const mutations: MutationRoute[] = [
         run: context => {
             allow(context.actor, 'desk');
             const revision = input.int(context.body.revision, '当前版本', 1, Number.MAX_SAFE_INTEGER);
-            return catalog.resume(provider(context), revision, context.now);
+            return catalog.providerView(catalog.resume(provider(context), revision, context.now), context.now);
         },
     },
     {
@@ -98,8 +136,8 @@ export const mutations: MutationRoute[] = [
             const request = input.slotInput(body);
             owner(actor, 'provider', request.providerId);
             const record = catalog.byProvider(state.providers, request.providerId);
-            if (record.status !== 'active' || request.capabilities.some(cap => !record.accreditations.some(item =>
-                item.capability === cap && item.startsAt <= request.start && request.end <= item.endsAt))) {
+            if (record.status !== 'active' || request.capabilities.some(capability =>
+                !catalog.capabilityCovered(record, capability, request.start, request.end))) {
                 conflict('provider_slot_scope', '开放时段内需要具有相应服务事项的有效资质');
             }
             return calendar.addSlot(state.calendar, request, now);

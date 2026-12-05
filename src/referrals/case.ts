@@ -14,12 +14,18 @@ export interface RequestInput {
     maximumQuote: number;
 }
 
+export interface Renewal {
+    eligibility: Eligibility;
+    at: Instant;
+}
+
 export interface Offer {
     id: string;
     slotId: string;
     providerId: string;
     fundingId: string;
     eligibility: Eligibility;
+    renewal?: Renewal;
     scope: ScopeLine[];
     quote: number;
     offeredAt: Instant;
@@ -94,6 +100,10 @@ export function addOffer(record: Case, offer: Offer, now: Instant): Offer {
 
 export function offerIsLive(offer: Offer, now: Instant): boolean {
     return offer.status === 'held' && offer.expiresAt > now;
+}
+
+export function agreedBasis(offer: Offer): Eligibility {
+    return offer.renewal?.eligibility ?? offer.eligibility;
 }
 
 export function resolveOffer(offer: Offer, resolution: 'withdrawn' | 'expired', now: Instant, reason: string): void {

@@ -2,7 +2,7 @@ import { missing } from '../rules.js';
 import type { State } from '../storage/journal.js';
 import { reservedById } from './funding.js';
 import { invoiceKey, latestAttempt, workById } from './work.js';
-import { byCase, signedOffer } from '../referrals/case.js';
+import { byCase, agreedBasis, signedOffer } from '../referrals/case.js';
 import { slotById } from '../appointments/calendar.js';
 
 export function paymentDetail(state: State, receipt: string) {
@@ -43,7 +43,7 @@ export function paymentDetail(state: State, receipt: string) {
         enterprise: record.enterpriseId,
         executingProvider: offer.providerId,
         scope: record.capability,
-        accreditation: offer.eligibility,
+        accreditation: agreedBasis(offer),
         serviceDate: { start: slot.start, end: slot.end },
         acceptedQuote: offer.quote,
         paid: settlement.paid,

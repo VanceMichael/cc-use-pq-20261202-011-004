@@ -1,5 +1,6 @@
 import { allow, forbidden, type Actor, type Instant } from '../rules.js';
 import * as calendar from '../appointments/calendar.js';
+import * as catalog from '../providers/catalog.js';
 import * as funding from '../delivery/funding.js';
 import * as work from '../delivery/work.js';
 import * as referrals from './case.js';
@@ -90,6 +91,63 @@ export function pendingWork(state: State, actor: Actor, now: Instant, district?:
         evidenceWaiting: evidenceWaiting.sort((a, b) => a.reportedAt.localeCompare(b.reportedAt) || a.id.localeCompare(b.id)),
         milestonesLate: milestonesLate.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id)),
         invoicesWaiting: invoicesWaiting.sort((a, b) => a.filedAt.localeCompare(b.filedAt) || a.id.localeCompare(b.id)),
+    };
+}
+
+export function reconfirmations(state: State, now: Instant, district?: string) {
+    const records: {
+        id: string;
+        district: string;
+        providerId: string;
+        slotId: string;
+        start: Instant;
+        end: Instant;
+        agreed: catalog.Eligibility;
+        current: catalog.Eligibility | null;
+        disposition: 'fulfillable' | 'release';
+        fulfillableUntil: Instant;
+        releaseBy?: Instant;
+    }[] = [];
+    for (const record of Object.values(state.cases)) {
+        if (record.status !== 'booked' || (district && record.district !== district)) {
+            continue;
+        }
+        const offer = referrals.signedOffer(record);
+        const provider = state.providers[offer.providerId];
+        if (!provider) {
+            continue;
+        }
+        const slot = calendar.slotById(state.calendar, offer.slotId);
+        if (slot.start <= now) {
+            continue;
+        }
+        const agreed = referrals.agreedBasis(offer);
+        const current = referrals.eligibilityFor(record, provider, state.calendar, offer.slotId);
+        if (current && catalog.sameBasis(current, agreed)) {
+            continue;
+        }
+        records.push({
+            id: record.id,
+            district: record.district,
+            providerId: provider.id,
+            slotId: slot.id,
+            start: slot.start,
+            end: slot.end,
+            agreed,
+            current: current ?? null,
+            disposition: current ? 'fulfillable' : 'release',
+            fulfillableUntil: current ? current.usableUntil : catalog.promisedHorizon(provider, {
+                capability: record.capability,
+                district: record.district,
+                from: slot.start,
+                to: slot.end,
+            }, agreed),
+            releaseBy: current ? undefined : slot.start,
+        });
+    }
+    return {
+        asOf: now,
+        records: records.sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id)),
     };
 }
 

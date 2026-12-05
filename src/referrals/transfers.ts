@@ -69,8 +69,8 @@ export function revoke(state: State, record: referrals.Case, offer: referrals.Of
 
 export function accept(state: State, record: referrals.Case, offer: referrals.Offer, now: Instant) {
     const provider = catalog.byProvider(state.providers, offer.providerId);
-    const eligibility = referrals.eligibilityFor(record, provider, state.calendar, offer.slotId);
-    if (!eligibility || eligibility.accreditationId !== offer.eligibility.accreditationId) {
+    const current = referrals.eligibilityFor(record, provider, state.calendar, offer.slotId);
+    if (!current || !catalog.sameBasis(current, referrals.agreedBasis(offer))) {
         conflict('offer_evidence_changed', '该机构的资质已变化，请重新办理邀约');
     }
     referrals.ensureNoOverlap(state.cases, record, state.calendar, offer.slotId);
@@ -89,18 +89,29 @@ export function accept(state: State, record: referrals.Case, offer: referrals.Of
     };
 }
 
-export function updateProviderOffers(state: State, provider: catalog.Provider, now: Instant): string[] {
-    const released: string[] = [];
+export function updateProviderOffers(state: State, provider: catalog.Provider, now: Instant) {
+    const revoked: string[] = [];
+    const renewed: string[] = [];
     for (const record of Object.values(state.cases)) {
         for (const offer of record.offers.filter(item => item.providerId === provider.id && item.status === 'held')) {
             const next = referrals.eligibilityFor(record, provider, state.calendar, offer.slotId);
-            if (!next || next.accreditationId !== offer.eligibility.accreditationId || offer.expiresAt <= now) {
+            if (!next || offer.expiresAt <= now) {
                 release(state, record, offer, now, '机构服务资质变更');
-                released.push(holdKey(record, offer));
+                revoked.push(holdKey(record, offer));
+                continue;
             }
+            if (catalog.sameBasis(next, referrals.agreedBasis(offer))) {
+                continue;
+            }
+            if (catalog.sameBasis(next, offer.eligibility)) {
+                delete offer.renewal;
+            } else {
+                offer.renewal = { eligibility: next, at: now };
+            }
+            renewed.push(holdKey(record, offer));
         }
     }
-    return released.sort();
+    return { revoked: revoked.sort(), renewed: renewed.sort() };
 }
 
 export function shutSlot(state: State, id: string, now: Instant, reason: string) {
